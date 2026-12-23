@@ -22,6 +22,12 @@ The format is based on [Keep a Changelog][1], and this package adheres to
   under `midi.` keys. It replaces the host app's `sharedPreferencesProvider`,
   which no longer lives here.
 
+### Changed
+
+- Require `flutter_midi_command` 1.4.0. Bluetooth instruments are asked to pair
+  only when they require it, and ones that are switched off drop out of the
+  device list while scanning.
+
 ### Fixed
 
 - A Bluetooth instrument paired in the system settings reconnects after being
