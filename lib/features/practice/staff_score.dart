@@ -256,6 +256,13 @@ const double _tightestSpacingStretch = 0.75;
 /// The widest note spacing a short exercise is spread to.
 const double _widestSpacingStretch = 4;
 
+/// The share of the width a system is sized to leave free.
+///
+/// The engraver estimates a line's width before breaking it, and a system
+/// sized to fill the width exactly can be estimated a hair over and lose a bar
+/// to the next line.
+const double _fitSlack = 0.005;
+
 /// The fit for the most bars to a system that stays readable, given the width
 /// in staff spaces of the widest row of `bars` bars at a spacing stretch.
 StaffFit _fit({
@@ -263,15 +270,16 @@ StaffFit _fit({
   required StaffSpaceBounds bounds,
   required double Function(double stretch) Function(int bars) widestAt,
 }) {
+  final target = width * (1 - _fitSlack);
   for (var bars = _barsPerSystemCap; bars >= 1; bars--) {
     final widthAt = widestAt(bars);
-    final natural = width / widthAt(1);
+    final natural = target / widthAt(1);
     if (natural >= bounds.largest) {
       return (
         barsPerSystem: bars,
         staffSpace: bounds.largest,
         spacingStretch: _largestStretchWithin(
-          width / bounds.largest,
+          target / bounds.largest,
           widthAt,
           from: 1,
           to: _widestSpacingStretch,
@@ -283,7 +291,7 @@ StaffFit _fit({
     }
     if (bars > 1) continue;
 
-    final tightest = width / widthAt(_tightestSpacingStretch);
+    final tightest = target / widthAt(_tightestSpacingStretch);
     if (tightest < bounds.readable) {
       return (
         barsPerSystem: 1,
@@ -295,7 +303,7 @@ StaffFit _fit({
       barsPerSystem: 1,
       staffSpace: bounds.readable,
       spacingStretch: _largestStretchWithin(
-        width / bounds.readable,
+        target / bounds.readable,
         widthAt,
         from: _tightestSpacingStretch,
         to: 1,

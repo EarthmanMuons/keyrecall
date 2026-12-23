@@ -526,6 +526,52 @@ void main() {
       expect(fit.staffSpace, greaterThanOrEqualTo(bounds.minimum));
     });
 
+    test('a staff filling in never moves a bar to another system', () {
+      final settings = crisp.LayoutSettings(
+        metadata: crisp.MusicFonts.metadataOrNull(crisp.MusicFont.bravura)!,
+        fingeringPlacement: crisp.FingeringPlacement.outsideStaff,
+      );
+      final moments = realize(
+        exerciseOf(octaves: 3, direction: ExerciseDirection.upDown),
+      ).moments;
+      final whole = transcriptScoreFor(
+        PerformanceTranscript([
+          for (final (index, moment) in moments.indexed)
+            PlayedNote(
+              sequence: index,
+              pitch: moment.noteFor(Hand.right)!.pitch,
+              timestampMs: 500 * index,
+            ),
+        ]),
+        clef: crisp.Clef.treble,
+      );
+
+      for (var width = 300.0; width <= 1300; width += 25) {
+        final fit = fitStaff(whole, width: width, bounds: bounds)!;
+        List<int> systemStarts(int bars) => [
+          for (final system
+              in crisp
+                  .layoutSystems(
+                    barsOf(whole, bars),
+                    settings,
+                    maxWidth: width / fit.staffSpace,
+                    spacingStretch: fit.spacingStretch,
+                    drawTimeSignature: false,
+                  )
+                  .systems)
+            system.firstMeasure,
+        ];
+
+        for (var bars = 1; bars < whole.measures.length; bars++) {
+          expect(
+            systemStarts(bars + 1),
+            containsAll(systemStarts(bars)),
+            reason: 'bar ${bars + 1} at $width wide',
+          );
+        }
+      }
+    });
+
     test('a braced staff is fitted the same way', () {
       final grandStaff = grandStaffFor(
         realize(exerciseOf(hands: HandConfiguration.together, octaves: 2)),
