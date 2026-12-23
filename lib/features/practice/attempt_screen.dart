@@ -1132,6 +1132,11 @@ class _AttemptViewState extends ConsumerState<AttemptView>
     } else if (_recording != null && !_finishing) {
       _leftForeground = true;
     }
+    if (state == AppLifecycleState.hidden && _ownership.owns(this)) {
+      // A count-in that has yet to start would otherwise start unseen.
+      if (_settling?.isActive ?? false) _pause();
+      unawaited(_pulse.stop());
+    }
   }
 
   /// Whether the attempt has reached the end of what was asked for.

@@ -31,6 +31,10 @@ abstract interface class PulseAudioSink {
   /// Sets the callback that asks for more queued frames.
   void setFeedCallback(void Function(int)? callback);
 
+  /// Sets what is called when the device stops playback and discards what was
+  /// queued.
+  void setInterruptionCallback(void Function()? callback);
+
   /// Opens the output at [sampleRate] and requests refills at [feedThreshold].
   Future<void> prepare({required int sampleRate, required int feedThreshold});
 
@@ -45,6 +49,17 @@ class _FlutterPcmSoundSink implements PulseAudioSink {
   @override
   void setFeedCallback(void Function(int)? callback) {
     FlutterPcmSound.setFeedCallback(callback);
+  }
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {
+    FlutterPcmSound.setInterruptionCallback(
+      callback == null
+          ? null
+          : (interruption) {
+              if (interruption == PcmInterruption.began) callback();
+            },
+    );
   }
 
   @override
@@ -93,11 +108,8 @@ class PulseClicker {
 
   /// How much audio is handed over at a time.
   ///
-  /// The engine keeps its queue in one buffer and pops played frames off the
-  /// front, which costs a copy of everything still waiting. A whole count-in
-  /// plus a pulse through a two-octave scale is over three megabytes, and
-  /// handing that across in one piece asks the audio thread to move all of it
-  /// on every callback. A second at a time keeps that copy small.
+  /// Limits how far [delivered] can run ahead of what the learner has heard,
+  /// and keeps a long pulse from being rendered all at once.
   static const Duration _chunk = Duration(seconds: 1);
 
   /// The track currently refillable, and nothing if none is.
@@ -186,15 +198,14 @@ class PulseClicker {
   Future<void> _prepare(int generation) async {
     try {
       // Only ever the rest of a pulse that is already playing. With no track
-      // there is nothing to hand over: the engine stops itself when its queue
-      // empties, and feeding it silence to keep it awake only makes it stop
-      // and restart a few dozen times a second.
+      // there is nothing to hand over.
       _sink.setFeedCallback((_) => unawaited(_feedNext()));
+      _sink.setInterruptionCallback(_onInterrupted);
+      _silence = null;
       await _sink.prepare(
         sampleRate: _sampleRate,
-        // Asked for more while half a chunk is still queued, so the queue is
-        // never empty between chunks. Draining to nothing is what makes the
-        // engine stop and restart, and every one of those is an audible seam.
+        // Asked for more while half a chunk is still queued, so a slow refill
+        // does not leave a gap in the pulse.
         feedThreshold: _chunkFrames ~/ 2,
       );
       // Before the generation check: a preparation that went stale still
@@ -209,6 +220,7 @@ class PulseClicker {
       if (generation == _generation) _unavailable = true;
       _silence = '$error';
       _sink.setFeedCallback(null);
+      _sink.setInterruptionCallback(null);
       if (kDebugMode) debugPrint('[audio] no count-in click: $error');
     }
   }
@@ -373,7 +385,11 @@ class PulseClicker {
     _release = null;
     _installed = null;
     _ready = false;
+    // The next exercise tries again, since what kept the engine from opening
+    // may have passed.
+    _unavailable = false;
     _sink.setFeedCallback(null);
+    _sink.setInterruptionCallback(null);
     final pending = _stopping;
     if (pending != null) return pending;
 
@@ -452,13 +468,31 @@ class PulseClicker {
       // and closing that engine here would silence a pulse whose own audio was
       // being taken perfectly well.
       if (pulse != _pulse) return;
-      _ready = false;
-      _unavailable = true;
-      _silence = '$error';
       // Nothing to unaccept: this chunk never advanced the accepted position,
       // so what the sink already took stays counted.
-      _recordQueued(failure: '$error');
+      _endPulse('$error');
     }
+  }
+
+  /// Leaves the rest of the pulse silent when the device stops playing it.
+  ///
+  /// The learner has already lost the beat, so picking it up partway through
+  /// the attempt would supply a tempo they were not following.
+  void _onInterrupted() {
+    final installed = _installed;
+    if (installed != null && _acceptedFrames < installed.track.length) {
+      _endPulse('playback was interrupted');
+    }
+    _ready = false;
+  }
+
+  /// Gives up on the current pulse, for [reason]. The next one reopens the
+  /// engine.
+  void _endPulse(String reason) {
+    _ready = false;
+    _installed = null;
+    _silence = reason;
+    _recordQueued(failure: reason);
   }
 }
 
