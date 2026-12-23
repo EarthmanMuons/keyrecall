@@ -21,3 +21,8 @@ The format is based on [Keep a Changelog][1], and this package adheres to
 - `midiPreferenceStoreProvider`, the provider this package persists through,
   under `midi.` keys. It replaces the host app's `sharedPreferencesProvider`,
   which no longer lives here.
+
+### Fixed
+
+- A wired instrument stays connected, and can reconnect, while Bluetooth is off
+  or not permitted.
