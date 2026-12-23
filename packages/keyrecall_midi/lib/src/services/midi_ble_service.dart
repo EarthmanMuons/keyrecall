@@ -20,6 +20,8 @@ class MidiBleService {
 
   final fmc.MidiCommand _midi;
 
+  static const Duration _deviceQueryTimeout = Duration(seconds: 2);
+
   // ---- Streams -----------------------------------------------------------
 
   Stream<BluetoothState> get onBluetoothStateChanged =>
@@ -139,7 +141,7 @@ class MidiBleService {
 
   Future<List<MidiDevice>> devices() async {
     final nativeDevices = await _midi.devices.timeout(
-      const Duration(seconds: 2),
+      _deviceQueryTimeout,
       onTimeout: () => null,
     );
     return nativeDevices?.map(_convertToMidiDevice).toList() ??
@@ -194,9 +196,13 @@ class MidiBleService {
     _midi.disconnectDevice(native);
   }
 
+  /// Whether the plugin reports a live link to [deviceId].
+  ///
+  /// Throws [TimeoutException] when the plugin does not answer, which is not
+  /// evidence that the link is gone.
   Future<bool> isConnected(String deviceId) async {
-    final native = await _findNativeDeviceOrNull(deviceId);
-    return native?.connected ?? false;
+    final devices = await _midi.devices.timeout(_deviceQueryTimeout);
+    return devices?.any((d) => d.id == deviceId && d.connected) ?? false;
   }
 
   // ---- Native helpers ----------------------------------------------------
@@ -211,7 +217,7 @@ class MidiBleService {
 
   Future<fmc.MidiDevice?> _findNativeDeviceOrNull(String deviceId) async {
     final devices = await _midi.devices.timeout(
-      const Duration(seconds: 2),
+      _deviceQueryTimeout,
       onTimeout: () => null,
     );
     if (devices == null || devices.isEmpty) return null;
