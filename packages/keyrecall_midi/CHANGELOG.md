@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog][1], and this package adheres to
 
 ### Fixed
 
+- A Bluetooth instrument paired in the system settings reconnects after being
+  turned off and on again, without restarting the app.
 - A wired instrument stays connected, and can reconnect, while Bluetooth is off
   or not permitted.
 - A connection check that finishes after an instrument switch no longer clears

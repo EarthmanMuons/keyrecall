@@ -183,10 +183,12 @@ void main() {
 
     await manager().reconcileConnectedDevice(reason: 'test');
     expect(managerState().connectedDevice, isNotNull, reason: 'still live');
+    expect(ble.releasedLinks, isEmpty);
 
     ble.connectedIds.clear();
     await manager().reconcileConnectedDevice(reason: 'test');
     expect(managerState().connectedDevice, isNull, reason: 'stale cleared');
+    expect(ble.releasedLinks, ['aaa']);
   });
 
   group('findReconnectTarget', () {
