@@ -26,3 +26,5 @@ The format is based on [Keep a Changelog][1], and this package adheres to
 
 - A wired instrument stays connected, and can reconnect, while Bluetooth is off
   or not permitted.
+- A connection check that finishes after an instrument switch no longer clears
+  the newly selected instrument.
