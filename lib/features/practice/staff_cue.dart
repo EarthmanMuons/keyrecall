@@ -348,9 +348,10 @@ class _StaffCueState extends ConsumerState<StaffCue> {
     final located = widget.locates ? _located : null;
     final theme = staffTheme(context);
 
-    // The engraving has no semantics of its own, so the staff says what it is
-    // showing: the cue it was given, and where the locator has each hand. Two
-    // fragments on two channels, so withdrawing one does not take the other.
+    // The engraving reads out every note it draws, whatever the presentation
+    // withholds, so it is excluded and the staff says what it is showing: the
+    // cue it was given, and where the locator has each hand. Two fragments on
+    // two channels, so withdrawing one does not take the other.
     Widget described(Widget staff) => _LocatorSemantics(
       description: widget.description,
       locator: () => locatorSemantics(
