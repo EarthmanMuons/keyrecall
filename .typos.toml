@@ -17,6 +17,8 @@ extend-ignore-re = [
   "\\bmis-[a-z]+",
   # "complier", one who complies with a requested tempo, not "compiler"
   "\\bcomplier\\b",
+  # author surname in a citation
+  "\\bTio, R\\. A\\.",
 ]
 
 [type.storyboard]

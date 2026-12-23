@@ -87,7 +87,7 @@ outcome can only discriminate through arpeggios. Allocation covers a median of
 **The size of the gain follows forgetting.** With a 15-day initial half-life an
 arpeggio never practised is forgotten by the end, so what is retained is close
 to what was covered, and allocation's median gain is 5.8 to 8.7 materials. At 60
-days it is 2.5 to 5.1 and at 240 days 0.7 to 2.0, as unpractised arpeggios keep
+days it is 2.5 to 5.1 and at 240 days 0.7 to 2.0, as unpracticed arpeggios keep
 more of their start. Stronger learning narrows it, since v1-14's fewer arpeggios
 are then learned better. Spacing moves it less than either.
 
@@ -118,7 +118,7 @@ The other two losses are `cohort_11` on seed pair 4:104, by 0.03 and 0.01.
 all 27 configurations, from 0.43 to 18.46. That follows from the model rather
 than from luck: a frozen player returns to its start, so allocation's breadth
 could not raise retention while its narrower scale practice could lower it; a
-player who forgets an unpractised arpeggio is paid for being shown it.
+player who forgets an unpracticed arpeggio is paid for being shown it.
 
 ### Execution, workload, and the scheduler's estimate
 
