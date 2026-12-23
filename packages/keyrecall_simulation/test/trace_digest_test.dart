@@ -1,7 +1,13 @@
+import 'dart:ffi';
+
 import 'package:keyrecall_learner/keyrecall_learner.dart';
 import 'package:test/test.dart';
 
 import 'package:keyrecall_simulation/keyrecall_simulation.dart';
+
+/// The platform the full digests were recorded on. The math library rounds the
+/// last bits differently elsewhere, which changes a full-precision hash.
+const Abi _pinnedAbi = Abi.macosArm64;
 
 /// One pinned run, hashed two ways.
 class PinnedDigests {
@@ -14,7 +20,7 @@ class PinnedDigests {
   final String discrete;
 
   /// Everything the run computed, at full precision. A regression sentinel for
-  /// this implementation.
+  /// this implementation, compared only on [_pinnedAbi].
   final String full;
 
   const PinnedDigests({
@@ -89,11 +95,13 @@ void main() {
               'the two implementations made different decisions or sampled '
               'different categorical outcomes',
         );
-        expect(
-          fullTraceDigest(traces, epoch: simulation.epoch),
-          pinned.full,
-          reason: 'this implementation computed something different',
-        );
+        if (Abi.current() == _pinnedAbi) {
+          expect(
+            fullTraceDigest(traces, epoch: simulation.epoch),
+            pinned.full,
+            reason: 'this implementation computed something different',
+          );
+        }
       });
     }
   });
