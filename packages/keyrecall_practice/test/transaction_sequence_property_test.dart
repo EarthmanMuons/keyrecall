@@ -634,6 +634,26 @@ class TransactionBehavior extends Behavior<Device, Device> {
       combine2(choiceOf(Boundary.values), boolean()),
       (device, value) async => device.arm(value.$1, value.$2),
     ),
+    _action('fail a decision', combine2(boolean(), boolean()), (device, value) {
+      device.arm(Boundary.savePending, value.$1);
+      return device.decide(1, value.$2);
+    }),
+    _action(
+      'fail a close',
+      combine3(
+        choiceOf(const [Boundary.appendAttempt, Boundary.clearPending]),
+        boolean(),
+        choiceOf(Closing.values),
+      ),
+      (device, value) {
+        device.arm(value.$1, value.$2);
+        return device.close(value.$3);
+      },
+    ),
+    _action('fail an acquisition close', boolean(), (device, afterWriting) {
+      device.arm(Boundary.appendAcquisition, afterWriting);
+      return device.closeAcquisition();
+    }),
     _step('relaunch', (device) => device.relaunch()),
     _step('switch profile', (device) => device.switchProfile()),
   ];
@@ -664,7 +684,7 @@ void main() {
         }),
       ),
       seed: propertySeed,
-      maxCycles: propertyBudget(30),
+      maxCycles: propertyBudget(60),
       maxSteps: 40,
     );
   });
