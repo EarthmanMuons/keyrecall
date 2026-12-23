@@ -21,3 +21,19 @@ The format is based on [Keep a Changelog][1], and this package adheres to
 - `midiPreferenceStoreProvider`, the provider this package persists through,
   under `midi.` keys. It replaces the host app's `sharedPreferencesProvider`,
   which no longer lives here.
+
+### Changed
+
+- Require `flutter_midi_command` 1.4.0. Bluetooth instruments are asked to pair
+  only when they require it, and ones that are switched off drop out of the
+  device list while scanning.
+
+### Fixed
+
+- A Bluetooth instrument paired in the system settings reconnects after being
+  turned off and on again, without restarting the app.
+- A wired instrument stays connected, and can reconnect, while Bluetooth is off
+  or not permitted.
+- A connection check that finishes after an instrument switch no longer clears
+  the newly selected instrument.
+- An unanswered plugin device query is no longer treated as a disconnect.

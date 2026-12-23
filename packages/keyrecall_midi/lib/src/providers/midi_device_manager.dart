@@ -396,11 +396,7 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
   Future<bool> reconnect(String deviceId) async {
     final generation = _connectGeneration;
     try {
-      final connected = state.connectedDevice;
-      final requiresBluetooth = connected?.id == deviceId
-          ? connected?.transport == MidiTransportType.ble
-          : true;
-      if (requiresBluetooth) {
+      if (_requiresBluetooth(deviceId)) {
         await _ensureBluetoothCentralReady();
         if (generation != _connectGeneration) return false;
         await _ensureScanning();
@@ -511,10 +507,12 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
       return;
     }
 
+    final generation = _connectGeneration;
+    final usesBluetooth = current.transport == MidiTransportType.ble;
     try {
       // When a connection is believed live, prime the central on foreground
       // to validate it.
-      await _ensureBluetoothCentralReady();
+      if (usesBluetooth) await _ensureBluetoothCentralReady();
     } catch (e) {
       // If Bluetooth is off/unauthorized, the Bluetooth state listener clears
       // the connection anyway. If priming fails, do not blindly clear here.
@@ -524,7 +522,7 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
       return;
     }
 
-    if (scanIfNeeded && !state.isScanning) {
+    if (usesBluetooth && scanIfNeeded && !state.isScanning) {
       await _pulseScan(reason: reason);
     }
 
@@ -536,6 +534,7 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
           'actuallyConnected=$actuallyConnected',
         );
       }
+      if (!_isCurrentLink(current, generation)) return;
       if (!actuallyConnected) {
         if (!kReleaseMode) {
           debugPrint(
@@ -543,7 +542,7 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
             'id=${current.id}',
           );
         }
-        _setConnectedDevice(null);
+        _dropLostLink();
       } else {
         // Keep the flag fresh in case the stored snapshot drifted.
         _setConnectedDevice(current.copyWith(isConnected: true));
@@ -562,7 +561,7 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
   /// Best-effort "is still connected" check used by higher-level workflows.
   Future<bool> isStillConnected(String deviceId) async {
     try {
-      await _ensureBluetoothCentralReady();
+      if (_requiresBluetooth(deviceId)) await _ensureBluetoothCentralReady();
       return await _withTimeout(
         _ble.isConnected(deviceId),
         timeout: _bleQueryTimeout,
@@ -681,7 +680,12 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
     state = state.copyWith(devices: devices);
     _signalDevicesChanged();
 
-    unawaited(_syncConnectedDeviceState(devices));
+    unawaited(
+      _syncConnectedDeviceState(devices).catchError((Object e) {
+        // No answer is not a disconnect; the next snapshot asks again.
+        if (!kReleaseMode) debugPrint('Connection check failed: $e');
+      }),
+    );
   }
 
   void _signalDevicesChanged() {
@@ -692,6 +696,7 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
   Future<void> _syncConnectedDeviceState(List<MidiDevice> devices) async {
     final current = state.connectedDevice;
     if (current == null) return;
+    final generation = _connectGeneration;
 
     // The plugin can transiently report an empty device list; debounce to avoid
     // dropping a valid connection on a single bad snapshot.
@@ -717,8 +722,8 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
           'actuallyConnected=$actuallyConnected',
         );
       }
-      if (!actuallyConnected) {
-        _setConnectedDevice(null);
+      if (!actuallyConnected && _isCurrentLink(current, generation)) {
+        _dropLostLink();
       }
       return;
     }
@@ -735,8 +740,8 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
           'actuallyConnected=$actuallyConnected',
         );
       }
-      if (!actuallyConnected) {
-        _setConnectedDevice(null);
+      if (!actuallyConnected && _isCurrentLink(current, generation)) {
+        _dropLostLink();
       }
       return;
     }
@@ -871,6 +876,19 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
     _updateConnectionWatchdog();
   }
 
+  /// Publishes that the connected device's link dropped by itself.
+  void _dropLostLink() {
+    final lost = state.connectedDevice;
+    if (lost?.transport == MidiTransportType.ble) {
+      try {
+        _ble.releaseLostLink(lost!.id);
+      } catch (e) {
+        if (!kReleaseMode) debugPrint('Releasing lost link failed: $e');
+      }
+    }
+    _setConnectedDevice(null);
+  }
+
   // ---- Watchdog ----------------------------------------------------------
 
   void _updateConnectionWatchdog() {
@@ -929,10 +947,13 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
       // If BT is off/unauthorized, any prior central prime is not trustworthy.
       _centralStarted = false;
 
-      // Abandon any in-flight BLE connect; the adapter is gone.
-      _connectGeneration++;
-
-      _setConnectedDevice(null);
+      // Only BLE links die with the adapter; a wired device keeps playing.
+      if (_connectingDevice?.transport == MidiTransportType.ble) {
+        _connectGeneration++;
+      }
+      if (state.connectedDevice?.transport == MidiTransportType.ble) {
+        _dropLostLink();
+      }
       unawaited(stopScanning());
     }
 
@@ -973,6 +994,22 @@ class MidiDeviceManager extends Notifier<MidiDeviceManagerState> {
   }
 
   // ---- Utilities ---------------------------------------------------------
+
+  /// Whether [device] is still the link that was live at [generation]. A slow
+  /// connection check must not act on a link that has since been replaced.
+  bool _isCurrentLink(MidiDevice device, int generation) =>
+      generation == _connectGeneration &&
+      state.connectedDevice?.id == device.id;
+
+  /// Whether reaching [deviceId] needs the Bluetooth central. A device nothing
+  /// has listed yet is assumed to, since only a scan could surface it.
+  bool _requiresBluetooth(String deviceId) {
+    final connected = state.connectedDevice;
+    final known = connected?.id == deviceId
+        ? connected
+        : _findDeviceInList(state.devices, deviceId);
+    return known == null || known.transport == MidiTransportType.ble;
+  }
 
   MidiDevice? _findDeviceInList(List<MidiDevice> devices, String id) {
     for (final d in devices) {

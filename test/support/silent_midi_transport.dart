@@ -53,5 +53,8 @@ class _SilentMidiTransport implements MidiBleService {
   Future<void> disconnect(String deviceId) async {}
 
   @override
+  void releaseLostLink(String deviceId) {}
+
+  @override
   Future<bool> isConnected(String deviceId) async => false;
 }

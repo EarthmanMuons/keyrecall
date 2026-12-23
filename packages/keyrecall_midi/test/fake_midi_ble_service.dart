@@ -43,6 +43,9 @@ class FakeMidiBleService implements MidiBleService {
   /// Device ids with a live link at the transport level.
   final Set<String> connectedIds = {};
 
+  /// Device ids passed to [releaseLostLink], in order.
+  final List<String> releasedLinks = [];
+
   int connectCalls = 0;
   int disconnectCalls = 0;
   int startScanningCalls = 0;
@@ -55,6 +58,15 @@ class FakeMidiBleService implements MidiBleService {
 
   /// Delays native teardown until the gate completes.
   Completer<void>? disconnectGate;
+
+  /// When set, [isConnected] parks on this gate before answering.
+  Completer<void>? isConnectedGate;
+
+  /// When set, [isConnected] throws this instead of answering.
+  Object? isConnectedError;
+
+  /// When set, priming the Bluetooth central throws this.
+  Object? centralError;
 
   /// When set, [connect] throws this instead of connecting.
   Object? connectError;
@@ -122,7 +134,10 @@ class FakeMidiBleService implements MidiBleService {
   @override
   Future<void> ensureCentralReady({
     Duration timeout = const Duration(seconds: 2),
-  }) async {}
+  }) async {
+    final error = centralError;
+    if (error != null) throw error;
+  }
 
   @override
   Future<void> startScanning({
@@ -167,8 +182,16 @@ class FakeMidiBleService implements MidiBleService {
   }
 
   @override
-  Future<bool> isConnected(String deviceId) async =>
-      connectedIds.contains(deviceId);
+  void releaseLostLink(String deviceId) => releasedLinks.add(deviceId);
+
+  @override
+  Future<bool> isConnected(String deviceId) async {
+    final gate = isConnectedGate;
+    if (gate != null) await gate.future;
+    final error = isConnectedError;
+    if (error != null) throw error;
+    return connectedIds.contains(deviceId);
+  }
 }
 
 /// Permission service that always answers with [result].

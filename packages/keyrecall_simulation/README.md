@@ -201,7 +201,9 @@ at a 1e-9 tolerance, which is the diagnosable failure: it says roughly where a
 divergence entered, where a digest mismatch only says that one did.
 
 **Did anything change at all?** `fullTraceDigest` hashes everything a run
-computed, at full precision, and is the strictest sentinel here.
+computed, at full precision, and is the strictest sentinel here. The math
+library rounds the last bits differently between platforms, so the pins are only
+compared on Apple silicon Macs.
 
 `PythonCompatibleRandom` needs 64-bit integers, so all of this runs on native
 targets rather than the web.

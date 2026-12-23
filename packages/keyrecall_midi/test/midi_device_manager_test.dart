@@ -140,6 +140,42 @@ void main() {
     expect(managerState().connectedDevice, isNull);
   });
 
+  test('a connection check that goes unanswered keeps the device', () async {
+    ble.discoverable = const [deviceA];
+    await manager().connect(deviceA);
+
+    ble.isConnectedError = TimeoutException('no answer');
+    ble.discoverable = const [];
+    for (var i = 0; i < 3; i++) {
+      await manager().refreshDevices(ensureScanning: false);
+      await pumpEventQueue();
+    }
+    await manager().reconcileConnectedDevice(reason: 'test');
+    expect(managerState().connectedDevice?.id, deviceA.id);
+  });
+
+  test('a check of the previous device cannot clear its replacement', () async {
+    ble.discoverable = const [deviceA, deviceB];
+    await manager().connect(deviceA);
+
+    final gate = ble.isConnectedGate = Completer<void>();
+    final reconcile = manager().reconcileConnectedDevice(reason: 'test');
+    await pumpEventQueue();
+    await manager().connect(deviceB);
+
+    final seen = <String?>[];
+    final subscription = container.listen(
+      midiDeviceManagerProvider.select((s) => s.connectedDevice?.id),
+      (_, next) => seen.add(next),
+    );
+    gate.complete();
+    await reconcile;
+    await pumpEventQueue();
+    subscription.close();
+    expect(seen, isEmpty);
+    expect(managerState().connectedDevice?.id, deviceB.id);
+  });
+
   test('reconcileConnectedDevice clears a stale connection and keeps a live '
       'one', () async {
     ble.discoverable = const [deviceA];
@@ -147,10 +183,12 @@ void main() {
 
     await manager().reconcileConnectedDevice(reason: 'test');
     expect(managerState().connectedDevice, isNotNull, reason: 'still live');
+    expect(ble.releasedLinks, isEmpty);
 
     ble.connectedIds.clear();
     await manager().reconcileConnectedDevice(reason: 'test');
     expect(managerState().connectedDevice, isNull, reason: 'stale cleared');
+    expect(ble.releasedLinks, ['aaa']);
   });
 
   group('findReconnectTarget', () {
