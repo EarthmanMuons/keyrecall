@@ -283,6 +283,109 @@ void main() {
     });
   });
 
+  group('a pulse the device cuts short', () {
+    final schedule = PulseSchedule(
+      countInBeats: 4,
+      continuingBeats: 0,
+      beat: const Duration(milliseconds: 750),
+      elapsed: () => Duration.zero,
+    );
+
+    test('stays silent, and leaves the next one able to sound', () async {
+      final sink = _InterruptibleSink();
+      final clicker = PulseClicker(sink: sink);
+      await clicker.play(schedule);
+
+      sink.interrupt();
+      sink.requestFrames();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(sink.feeds, 1);
+      expect(clicker.delivered.failureReason, 'playback was interrupted');
+
+      await clicker.stop();
+      await clicker.play(schedule);
+
+      expect(sink.feeds, 2);
+      expect(clicker.delivered.deliveredBeats, greaterThan(0));
+      await clicker.stop();
+    });
+
+    for (final (at, beats, failure) in [
+      (const Duration(milliseconds: 800), 2, 'playback was interrupted'),
+      (const Duration(milliseconds: 2200), 3, 'playback was interrupted'),
+      (const Duration(milliseconds: 2400), 4, null),
+    ]) {
+      test('counts $beats beats when it ends after $at', () async {
+        final sink = _InterruptibleSink();
+        final clicker = PulseClicker(sink: sink);
+        var elapsed = Duration.zero;
+        await clicker.play(
+          PulseSchedule(
+            countInBeats: 4,
+            continuingBeats: 0,
+            beat: const Duration(milliseconds: 750),
+            elapsed: () => elapsed,
+          ),
+        );
+        for (var chunk = 0; chunk < 4; chunk++) {
+          sink.requestFrames();
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(clicker.delivered.deliveredBeats, 4);
+
+        elapsed = at;
+        sink.interrupt();
+
+        expect(clicker.delivered.deliveredBeats, beats);
+        expect(clicker.delivered.failureReason, failure);
+        await clicker.stop();
+      });
+    }
+
+    test('leaves the next one able to sound after a refused chunk', () async {
+      final sink = _InterruptibleSink();
+      final clicker = PulseClicker(sink: sink);
+      await clicker.play(schedule);
+
+      sink.refusing = true;
+      sink.requestFrames();
+      await Future<void>.delayed(Duration.zero);
+      sink.refusing = false;
+      await clicker.play(schedule);
+
+      expect(sink.prepares, 2);
+      expect(sink.feeds, 2);
+      expect(clicker.delivered.deliveredBeats, greaterThan(0));
+      await clicker.stop();
+    });
+
+    test('reopens after an interruption before it began', () async {
+      final sink = _InterruptibleSink();
+      final clicker = PulseClicker(sink: sink);
+      await clicker.prepare();
+      sink.interrupt();
+
+      await clicker.play(schedule);
+
+      expect(sink.prepares, 2);
+      expect(sink.feeds, 1);
+      await clicker.stop();
+    });
+  });
+
+  test('an engine that would not open is tried again after a stop', () async {
+    final sink = _InterruptibleSink()..refusing = true;
+    final clicker = PulseClicker(sink: sink);
+    await clicker.prepare();
+    await clicker.stop();
+    sink.refusing = false;
+    await clicker.prepare();
+
+    expect(sink.prepares, 2);
+    await clicker.stop();
+  });
+
   test('reopening waits for queued audio to flush', () async {
     final sink = _DelayedFeedSink();
     final clicker = PulseClicker(sink: sink);
@@ -637,6 +740,44 @@ void main() {
   });
 }
 
+/// An engine the device can interrupt, or that can refuse what it is asked.
+class _InterruptibleSink implements PulseAudioSink {
+  void Function(int)? _onFeed;
+  void Function()? _onInterruption;
+  bool refusing = false;
+  int prepares = 0;
+  int feeds = 0;
+
+  void requestFrames() => _onFeed?.call(0);
+
+  void interrupt() => _onInterruption?.call();
+
+  @override
+  void setFeedCallback(void Function(int)? callback) => _onFeed = callback;
+
+  @override
+  void setInterruptionCallback(void Function()? callback) =>
+      _onInterruption = callback;
+
+  @override
+  Future<void> prepare({
+    required int sampleRate,
+    required int feedThreshold,
+  }) async {
+    prepares++;
+    if (refusing) throw StateError('the device is busy');
+  }
+
+  @override
+  Future<void> feed(PcmArrayInt16 frames) async {
+    if (refusing) throw StateError('playback is suspended');
+    feeds++;
+  }
+
+  @override
+  Future<void> release() async {}
+}
+
 /// An engine that takes a chunk only when the test hands it over.
 class _GatedSink implements PulseAudioSink {
   void Function(int)? _onFeed;
@@ -658,6 +799,9 @@ class _GatedSink implements PulseAudioSink {
       _feeds[chunk].completeError(StateError('the engine stopped taking it'));
     }
   }
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {}
 
   @override
   void setFeedCallback(void Function(int)? callback) => _onFeed = callback;
@@ -686,6 +830,9 @@ class _RecordingSink implements PulseAudioSink {
   int largestBuffer = 0;
 
   void requestFrames() => _onFeed!(0);
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {}
 
   @override
   void setFeedCallback(void Function(int)? callback) => _onFeed = callback;
@@ -718,6 +865,9 @@ class _CapturingSink implements PulseAudioSink {
   void requestFrames() => _onFeed!(0);
 
   @override
+  void setInterruptionCallback(void Function()? callback) {}
+
+  @override
   void setFeedCallback(void Function(int)? callback) => _onFeed = callback;
 
   @override
@@ -747,6 +897,9 @@ class _FailingAfterFirstFeedSink implements PulseAudioSink {
   void requestFrames() => _onFeed!(0);
 
   @override
+  void setInterruptionCallback(void Function()? callback) {}
+
+  @override
   void setFeedCallback(void Function(int)? callback) => _onFeed = callback;
 
   @override
@@ -765,6 +918,9 @@ class _FailingAfterFirstFeedSink implements PulseAudioSink {
 }
 
 class _RefusingSink implements PulseAudioSink {
+  @override
+  void setInterruptionCallback(void Function()? callback) {}
+
   @override
   void setFeedCallback(void Function(int)? callback) {}
 
@@ -794,6 +950,9 @@ class _DelayedSink implements PulseAudioSink {
   void completePreparation() => _prepared.complete();
 
   @override
+  void setInterruptionCallback(void Function()? callback) {}
+
+  @override
   void setFeedCallback(void Function(int)? callback) => _onFeed = callback;
 
   @override
@@ -820,6 +979,9 @@ class _DelayedFeedSink implements PulseAudioSink {
   int releaseCalls = 0;
 
   void completeFeed() => _fed.complete();
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {}
 
   @override
   void setFeedCallback(void Function(int)? callback) {}
@@ -851,6 +1013,9 @@ class _GatedReleaseSink implements PulseAudioSink {
   }
 
   @override
+  void setInterruptionCallback(void Function()? callback) {}
+
+  @override
   void setFeedCallback(void Function(int)? callback) {}
 
   @override
@@ -877,6 +1042,9 @@ class _GatedPrepareSink implements PulseAudioSink {
   void completePreparation() {
     if (!_prepared.isCompleted) _prepared.complete();
   }
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {}
 
   @override
   void setFeedCallback(void Function(int)? callback) {}
@@ -918,6 +1086,9 @@ class _RefillSink implements PulseAudioSink {
   /// first click, whose decay crosses the threshold on the way down.
   int secondClickOf(int index) =>
       chunks[index].firstWhere((frame) => frame > 5000);
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {}
 
   @override
   void setFeedCallback(void Function(int)? callback) => _onFeed = callback;

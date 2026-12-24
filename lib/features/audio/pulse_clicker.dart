@@ -31,6 +31,10 @@ abstract interface class PulseAudioSink {
   /// Sets the callback that asks for more queued frames.
   void setFeedCallback(void Function(int)? callback);
 
+  /// Sets what is called when the device stops playback and discards what was
+  /// queued.
+  void setInterruptionCallback(void Function()? callback);
+
   /// Opens the output at [sampleRate] and requests refills at [feedThreshold].
   Future<void> prepare({required int sampleRate, required int feedThreshold});
 
@@ -45,6 +49,17 @@ class _FlutterPcmSoundSink implements PulseAudioSink {
   @override
   void setFeedCallback(void Function(int)? callback) {
     FlutterPcmSound.setFeedCallback(callback);
+  }
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {
+    FlutterPcmSound.setInterruptionCallback(
+      callback == null
+          ? null
+          : (interruption) {
+              if (interruption == PcmInterruption.began) callback();
+            },
+    );
   }
 
   @override
@@ -93,11 +108,8 @@ class PulseClicker {
 
   /// How much audio is handed over at a time.
   ///
-  /// The engine keeps its queue in one buffer and pops played frames off the
-  /// front, which costs a copy of everything still waiting. A whole count-in
-  /// plus a pulse through a two-octave scale is over three megabytes, and
-  /// handing that across in one piece asks the audio thread to move all of it
-  /// on every callback. A second at a time keeps that copy small.
+  /// Limits how far [delivered] can run ahead of what the learner has heard,
+  /// and keeps a long pulse from being rendered all at once.
   static const Duration _chunk = Duration(seconds: 1);
 
   /// The track currently refillable, and nothing if none is.
@@ -134,7 +146,8 @@ class PulseClicker {
   /// Kept apart from [_fed], which is a scheduling cursor that [stop] is free
   /// to reset. This is accounting for something that already happened, so it
   /// only ever moves forward within a pulse, and silencing a pulse cannot
-  /// unaccept frames the engine took.
+  /// unaccept frames the engine took. An interruption is the exception, since
+  /// the device says it discarded what it had yet to play.
   int _acceptedFrames = 0;
   int _generation = 0;
   Future<void>? _preparing;
@@ -148,7 +161,7 @@ class PulseClicker {
   /// it and must not be held open for an audio engine to finish answering. It
   /// moves only forward within one pulse: nothing is queued until the engine
   /// opens, and a beat the engine accepted stays counted even if a later chunk
-  /// fails.
+  /// fails. Only an interruption takes back the beats it discarded unplayed.
   ///
   /// A queued beat is one the audio layer took, not one anybody is known to
   /// have heard. The sink says it accepted the frames and nothing on this path
@@ -186,15 +199,14 @@ class PulseClicker {
   Future<void> _prepare(int generation) async {
     try {
       // Only ever the rest of a pulse that is already playing. With no track
-      // there is nothing to hand over: the engine stops itself when its queue
-      // empties, and feeding it silence to keep it awake only makes it stop
-      // and restart a few dozen times a second.
+      // there is nothing to hand over.
       _sink.setFeedCallback((_) => unawaited(_feedNext()));
+      _sink.setInterruptionCallback(_onInterrupted);
+      _silence = null;
       await _sink.prepare(
         sampleRate: _sampleRate,
-        // Asked for more while half a chunk is still queued, so the queue is
-        // never empty between chunks. Draining to nothing is what makes the
-        // engine stop and restart, and every one of those is an audible seam.
+        // Asked for more while half a chunk is still queued, so a slow refill
+        // does not leave a gap in the pulse.
         feedThreshold: _chunkFrames ~/ 2,
       );
       // Before the generation check: a preparation that went stale still
@@ -209,6 +221,7 @@ class PulseClicker {
       if (generation == _generation) _unavailable = true;
       _silence = '$error';
       _sink.setFeedCallback(null);
+      _sink.setInterruptionCallback(null);
       if (kDebugMode) debugPrint('[audio] no count-in click: $error');
     }
   }
@@ -279,12 +292,13 @@ class PulseClicker {
       beatFrames: beatFrames,
       length: beatFrames * beats + tailFrames,
     );
-    final startFrame =
-        (schedule.elapsed.inMicroseconds * _sampleRate ~/ 1000000).clamp(
-          0,
-          track.length,
-        );
-    _installed = _InstalledTrack(pulse: pulse, track: track, fed: startFrame);
+    final startFrame = _framesIn(schedule.elapsed).clamp(0, track.length);
+    _installed = _InstalledTrack(
+      pulse: pulse,
+      schedule: schedule,
+      track: track,
+      fed: startFrame,
+    );
     // A beat is lost only once its whole click is behind the cursor. Opening
     // the engine a millisecond into the first click clips it inaudibly, and
     // counting that as a beat nobody heard would report a shortfall that is
@@ -321,10 +335,11 @@ class PulseClicker {
 
   /// Notes how much of the pulse the engine has taken.
   ///
-  /// Only ever forward. A chunk that failed leaves the beats already accepted
-  /// counted, because they were: a later failure does not unqueue them, and
-  /// reporting the whole pulse as silent would lose the difference between an
-  /// engine that never opened and one that stopped partway.
+  /// Only ever forward, short of an interruption. A chunk that failed leaves
+  /// the beats already accepted counted, because they were: a later failure
+  /// does not unqueue them, and reporting the whole pulse as silent would lose
+  /// the difference between an engine that never opened and one that stopped
+  /// partway.
   void _recordQueued({String? failure}) {
     if (_pulseBeats == 0) return;
     final through = _acceptedFrames < _clickFrames
@@ -373,7 +388,11 @@ class PulseClicker {
     _release = null;
     _installed = null;
     _ready = false;
+    // The next exercise tries again, since what kept the engine from opening
+    // may have passed.
+    _unavailable = false;
     _sink.setFeedCallback(null);
+    _sink.setInterruptionCallback(null);
     final pending = _stopping;
     if (pending != null) return pending;
 
@@ -399,10 +418,12 @@ class PulseClicker {
     }
   }
 
-  static int get _chunkFrames => _chunk.inMicroseconds * _sampleRate ~/ 1000000;
+  static int _framesIn(Duration duration) =>
+      duration.inMicroseconds * _sampleRate ~/ 1000000;
 
-  static int get _clickFrames =>
-      _clickLength.inMicroseconds * _sampleRate ~/ 1000000;
+  static int get _chunkFrames => _framesIn(_chunk);
+
+  static int get _clickFrames => _framesIn(_clickLength);
 
   /// Hands over the next chunk, or nothing once the pulse has all been given.
   ///
@@ -452,13 +473,37 @@ class PulseClicker {
       // and closing that engine here would silence a pulse whose own audio was
       // being taken perfectly well.
       if (pulse != _pulse) return;
-      _ready = false;
-      _unavailable = true;
-      _silence = '$error';
       // Nothing to unaccept: this chunk never advanced the accepted position,
       // so what the sink already took stays counted.
-      _recordQueued(failure: '$error');
+      _endPulse('$error');
     }
+  }
+
+  /// Leaves the rest of the pulse silent when the device stops playing it.
+  ///
+  /// The learner has already lost the beat, so picking it up partway through
+  /// the attempt would supply a tempo they were not following.
+  void _onInterrupted() {
+    _ready = false;
+    final installed = _installed;
+    if (installed == null) return;
+    _installed = null;
+    // What was queued past the moment the pulse had reached is discarded.
+    _acceptedFrames = math.min(
+      _acceptedFrames,
+      _framesIn(installed.schedule.elapsed),
+    );
+    final lastClickEnd = (_pulseBeats - 1) * _pulseBeatFrames + _clickFrames;
+    if (_acceptedFrames < lastClickEnd) _endPulse('playback was interrupted');
+  }
+
+  /// Gives up on the current pulse, for [reason]. The next one reopens the
+  /// engine.
+  void _endPulse(String reason) {
+    _ready = false;
+    _installed = null;
+    _silence = reason;
+    _recordQueued(failure: reason);
   }
 }
 
@@ -510,12 +555,15 @@ class _Track {
 class _InstalledTrack {
   _InstalledTrack({
     required this.pulse,
+    required this.schedule,
     required this.track,
     required this.fed,
   });
 
   /// Which playback this is the audio of.
   final int pulse;
+
+  final PulseSchedule schedule;
 
   final _Track track;
 

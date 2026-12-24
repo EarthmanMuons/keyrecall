@@ -639,6 +639,75 @@ void main() {
     expect(wakeLock.states, [true, true, false]);
   });
 
+  testWidgets('leaving the app lets go of the audio engine', (tester) async {
+    final sink = _CountingSink();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          syntheticInstrument,
+          screenWakeLockProvider.overrideWithValue(_RecordingScreenWakeLock()),
+          pulseClickerProvider.overrideWithValue(PulseClicker(sink: sink)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AttemptView(
+              exercise: exerciseUnder(GuidanceContext.unguided),
+              presentation: presentationFor(GuidanceContext.unguided),
+              onFinish: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(sink.releases, 0);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(sink.releases, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('leaving the app before the count-in starts pauses it', (
+    tester,
+  ) async {
+    final sink = _CountingSink();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          syntheticInstrument,
+          screenWakeLockProvider.overrideWithValue(_RecordingScreenWakeLock()),
+          pulseClickerProvider.overrideWithValue(PulseClicker(sink: sink)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AttemptView(
+              exercise: exerciseUnder(GuidanceContext.unguided),
+              presentation: presentationFor(GuidanceContext.unguided),
+              onFinish: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Ready'));
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(attemptSettle * 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    expect(sink.feeds, 0);
+    expect(find.text('Paused'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a view the next attempt replaced leaves it the shared '
       'resources', (tester) async {
     final wakeLock = _RecordingScreenWakeLock();
@@ -1540,6 +1609,9 @@ class _CountingSink implements PulseAudioSink {
   int releases = 0;
 
   @override
+  void setInterruptionCallback(void Function()? callback) {}
+
+  @override
   void setFeedCallback(void Function(int)? callback) {}
 
   @override
@@ -1559,6 +1631,9 @@ class _CountingSink implements PulseAudioSink {
 /// chunk as soon as it has taken one.
 class _DrainingSink implements PulseAudioSink {
   void Function(int)? _onFeed;
+
+  @override
+  void setInterruptionCallback(void Function()? callback) {}
 
   @override
   void setFeedCallback(void Function(int)? callback) => _onFeed = callback;
