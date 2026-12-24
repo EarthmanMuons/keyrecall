@@ -1,0 +1,3 @@
+# Some tests simulate long histories, and the default 30 seconds runs out when
+# every package is tested at once.
+timeout: 3m

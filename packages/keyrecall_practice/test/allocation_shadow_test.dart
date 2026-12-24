@@ -8,13 +8,12 @@ import 'package:keyrecall_practice/keyrecall_practice.dart';
 
 import 'support/fixtures.dart';
 
+typedef _Logs = (List<Map<String, Object?>>, List<Map<String, Object?>>);
+
 void main() {
   /// Practises [slots] decisions, recording supported attempts and failing
   /// every third ordinary one, and returns both logs as written.
-  Future<(List<Map<String, Object?>>, List<Map<String, Object?>>)> practise(
-    SchedulerHost host, {
-    int slots = 80,
-  }) async {
+  Future<_Logs> practise(SchedulerHost host, {int slots = 80}) async {
     final store = InMemoryPracticeStore(createdAt: t0);
     final session = await openSession(
       store,
@@ -48,20 +47,24 @@ void main() {
     List<Map<String, Object?>> records,
   ) => [for (final record in records) Map.of(record)..remove('allocation')];
 
-  for (final (name, make) in [
-    (
-      'in process',
-      () => InProcessScheduler(SchedulerPipeline(learner: learner)),
-    ),
-    ('on a worker', IsolateScheduler.new),
+  InProcessScheduler inProcess() =>
+      InProcessScheduler(SchedulerPipeline(learner: learner));
+
+  // Each run is seconds of work, so the tests share them.
+  late final observedInProcess = practise(inProcess());
+  late final unobservedInProcess = practise(_Unaccounted(inProcess()));
+  late final observedOnWorker = practise(IsolateScheduler());
+  late final unobservedOnWorker = practise(_Unaccounted(IsolateScheduler()));
+
+  for (final (name, runs) in [
+    ('in process', () => (observedInProcess, unobservedInProcess)),
+    ('on a worker', () => (observedOnWorker, unobservedOnWorker)),
   ]) {
     test(
       'shadow accounting changes nothing it records beside, $name',
       () async {
-        final (attempts, acquisition) = await practise(make());
-        final (unobserved, unobservedAcquisition) = await practise(
-          _Unaccounted(make()),
-        );
+        final ((attempts, acquisition), (unobserved, unobservedAcquisition)) =
+            await runs().wait;
 
         expect(attempts, hasLength(greaterThan(60)));
         expect(withoutAllocation(attempts), withoutAllocation(unobserved));
@@ -94,10 +97,8 @@ void main() {
   }
 
   test('a worker records the evidence deciding in process would', () async {
-    final (onWorker, onWorkerAcquisition) = await practise(IsolateScheduler());
-    final (inProcess, inProcessAcquisition) = await practise(
-      InProcessScheduler(SchedulerPipeline(learner: learner)),
-    );
+    final ((onWorker, onWorkerAcquisition), (inProcess, inProcessAcquisition)) =
+        await (observedOnWorker, observedInProcess).wait;
 
     expect(onWorker, inProcess);
     expect(onWorkerAcquisition, inProcessAcquisition);
