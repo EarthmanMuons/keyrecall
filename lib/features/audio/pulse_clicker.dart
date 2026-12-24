@@ -146,7 +146,8 @@ class PulseClicker {
   /// Kept apart from [_fed], which is a scheduling cursor that [stop] is free
   /// to reset. This is accounting for something that already happened, so it
   /// only ever moves forward within a pulse, and silencing a pulse cannot
-  /// unaccept frames the engine took.
+  /// unaccept frames the engine took. An interruption is the exception, since
+  /// the device says it discarded what it had yet to play.
   int _acceptedFrames = 0;
   int _generation = 0;
   Future<void>? _preparing;
@@ -160,7 +161,7 @@ class PulseClicker {
   /// it and must not be held open for an audio engine to finish answering. It
   /// moves only forward within one pulse: nothing is queued until the engine
   /// opens, and a beat the engine accepted stays counted even if a later chunk
-  /// fails.
+  /// fails. Only an interruption takes back the beats it discarded unplayed.
   ///
   /// A queued beat is one the audio layer took, not one anybody is known to
   /// have heard. The sink says it accepted the frames and nothing on this path
@@ -291,12 +292,13 @@ class PulseClicker {
       beatFrames: beatFrames,
       length: beatFrames * beats + tailFrames,
     );
-    final startFrame =
-        (schedule.elapsed.inMicroseconds * _sampleRate ~/ 1000000).clamp(
-          0,
-          track.length,
-        );
-    _installed = _InstalledTrack(pulse: pulse, track: track, fed: startFrame);
+    final startFrame = _framesIn(schedule.elapsed).clamp(0, track.length);
+    _installed = _InstalledTrack(
+      pulse: pulse,
+      schedule: schedule,
+      track: track,
+      fed: startFrame,
+    );
     // A beat is lost only once its whole click is behind the cursor. Opening
     // the engine a millisecond into the first click clips it inaudibly, and
     // counting that as a beat nobody heard would report a shortfall that is
@@ -333,10 +335,11 @@ class PulseClicker {
 
   /// Notes how much of the pulse the engine has taken.
   ///
-  /// Only ever forward. A chunk that failed leaves the beats already accepted
-  /// counted, because they were: a later failure does not unqueue them, and
-  /// reporting the whole pulse as silent would lose the difference between an
-  /// engine that never opened and one that stopped partway.
+  /// Only ever forward, short of an interruption. A chunk that failed leaves
+  /// the beats already accepted counted, because they were: a later failure
+  /// does not unqueue them, and reporting the whole pulse as silent would lose
+  /// the difference between an engine that never opened and one that stopped
+  /// partway.
   void _recordQueued({String? failure}) {
     if (_pulseBeats == 0) return;
     final through = _acceptedFrames < _clickFrames
@@ -415,10 +418,12 @@ class PulseClicker {
     }
   }
 
-  static int get _chunkFrames => _chunk.inMicroseconds * _sampleRate ~/ 1000000;
+  static int _framesIn(Duration duration) =>
+      duration.inMicroseconds * _sampleRate ~/ 1000000;
 
-  static int get _clickFrames =>
-      _clickLength.inMicroseconds * _sampleRate ~/ 1000000;
+  static int get _chunkFrames => _framesIn(_chunk);
+
+  static int get _clickFrames => _framesIn(_clickLength);
 
   /// Hands over the next chunk, or nothing once the pulse has all been given.
   ///
@@ -479,11 +484,17 @@ class PulseClicker {
   /// The learner has already lost the beat, so picking it up partway through
   /// the attempt would supply a tempo they were not following.
   void _onInterrupted() {
-    final installed = _installed;
-    if (installed != null && _acceptedFrames < installed.track.length) {
-      _endPulse('playback was interrupted');
-    }
     _ready = false;
+    final installed = _installed;
+    if (installed == null) return;
+    _installed = null;
+    // What was queued past the moment the pulse had reached is discarded.
+    _acceptedFrames = math.min(
+      _acceptedFrames,
+      _framesIn(installed.schedule.elapsed),
+    );
+    final lastClickEnd = (_pulseBeats - 1) * _pulseBeatFrames + _clickFrames;
+    if (_acceptedFrames < lastClickEnd) _endPulse('playback was interrupted');
   }
 
   /// Gives up on the current pulse, for [reason]. The next one reopens the
@@ -544,12 +555,15 @@ class _Track {
 class _InstalledTrack {
   _InstalledTrack({
     required this.pulse,
+    required this.schedule,
     required this.track,
     required this.fed,
   });
 
   /// Which playback this is the audio of.
   final int pulse;
+
+  final PulseSchedule schedule;
 
   final _Track track;
 

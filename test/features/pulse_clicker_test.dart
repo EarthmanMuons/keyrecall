@@ -295,14 +295,12 @@ void main() {
       final sink = _InterruptibleSink();
       final clicker = PulseClicker(sink: sink);
       await clicker.play(schedule);
-      final delivered = clicker.delivered.deliveredBeats;
 
       sink.interrupt();
       sink.requestFrames();
       await Future<void>.delayed(Duration.zero);
 
       expect(sink.feeds, 1);
-      expect(clicker.delivered.deliveredBeats, delivered);
       expect(clicker.delivered.failureReason, 'playback was interrupted');
 
       await clicker.stop();
@@ -312,6 +310,38 @@ void main() {
       expect(clicker.delivered.deliveredBeats, greaterThan(0));
       await clicker.stop();
     });
+
+    for (final (at, beats, failure) in [
+      (const Duration(milliseconds: 800), 2, 'playback was interrupted'),
+      (const Duration(milliseconds: 2200), 3, 'playback was interrupted'),
+      (const Duration(milliseconds: 2400), 4, null),
+    ]) {
+      test('counts $beats beats when it ends after $at', () async {
+        final sink = _InterruptibleSink();
+        final clicker = PulseClicker(sink: sink);
+        var elapsed = Duration.zero;
+        await clicker.play(
+          PulseSchedule(
+            countInBeats: 4,
+            continuingBeats: 0,
+            beat: const Duration(milliseconds: 750),
+            elapsed: () => elapsed,
+          ),
+        );
+        for (var chunk = 0; chunk < 4; chunk++) {
+          sink.requestFrames();
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(clicker.delivered.deliveredBeats, 4);
+
+        elapsed = at;
+        sink.interrupt();
+
+        expect(clicker.delivered.deliveredBeats, beats);
+        expect(clicker.delivered.failureReason, failure);
+        await clicker.stop();
+      });
+    }
 
     test('leaves the next one able to sound after a refused chunk', () async {
       final sink = _InterruptibleSink();
