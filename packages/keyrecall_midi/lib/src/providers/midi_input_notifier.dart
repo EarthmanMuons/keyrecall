@@ -390,6 +390,12 @@ class MidiInputNotifier extends Notifier<MidiInputState> {
             sustainValue: message.ccValue,
           );
         }
+        if (message.ccNumber == MidiConstants.ccResetAllControllers) {
+          return const RawInputMessage(
+            kind: RawInputKind.sustain,
+            sustainValue: 0,
+          );
+        }
         return const RawInputMessage(kind: RawInputKind.other);
       case MidiMessageType.programChange:
       case MidiMessageType.pitchBend:

@@ -124,6 +124,24 @@ void main() {
     });
   }
 
+  test('resetting controllers lifts the pedal but keeps held keys', () async {
+    await pedal(127);
+    await noteOn(60);
+    await noteOn(64);
+    await noteOff(60);
+
+    await emit(
+      const MidiMessage(
+        type: MidiMessageType.controlChange,
+        ccNumber: MidiConstants.ccResetAllControllers,
+        ccValue: 0,
+      ),
+    );
+    expect(noteState().isPedalDown, isFalse);
+    expect(noteState().pressed, {64});
+    expect(noteState().sustained, isEmpty);
+  });
+
   test('losing the connection resets note state', () async {
     const device = MidiDevice(
       id: 'aaa',
