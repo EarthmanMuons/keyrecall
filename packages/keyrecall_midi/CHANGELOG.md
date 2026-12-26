@@ -37,3 +37,4 @@ The format is based on [Keep a Changelog][1], and this package adheres to
 - A connection check that finishes after an instrument switch no longer clears
   the newly selected instrument.
 - An unanswered plugin device query is no longer treated as a disconnect.
+- Reset All Controllers (CC 121) lifts the sustain pedal.
