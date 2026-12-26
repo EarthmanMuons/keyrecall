@@ -44,8 +44,9 @@ class InputSourceIdentity {
 /// What a raw message is trying to say, before anything believes it.
 ///
 /// Transport-specific spellings are already resolved: a MIDI adapter decides
-/// that CC 64 is [sustain] and that CC 120 and 123 are both [allNotesOff], so
-/// nothing downstream reasons about controller numbers.
+/// that CC 64 is [sustain], that CC 121 is a [sustain] release, and that CC 120
+/// and 123 are both [allNotesOff], so nothing downstream reasons about
+/// controller numbers.
 enum RawInputKind {
   noteOn,
   noteOff,
